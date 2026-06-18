@@ -1,0 +1,117 @@
+// ═══════════════════════════════════════════════════════════════
+//  POM Security Intelligence — Firestore Security Rules
+//  Nitro Technologies
+//
+//  DEPLOY:  Firebase Console → Firestore → Rules → paste → Publish
+//  OR run:  firebase deploy --only firestore:rules
+// ═══════════════════════════════════════════════════════════════
+
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ── Helper functions ─────────────────────────────────────────
+
+    // Is the requester signed in?
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // Get the requester's user profile document
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    // Role checks
+    function isAdmin() {
+      return isSignedIn() && userDoc().role == 'admin' && userDoc().active == true;
+    }
+
+    function isPowerUser() {
+      return isSignedIn() &&
+        (userDoc().role == 'power_user' || userDoc().role == 'admin') &&
+        userDoc().active == true;
+    }
+
+    function isActiveUser() {
+      return isSignedIn() && userDoc().active == true;
+    }
+
+    // Is the user operating on their own document?
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // ── USER PROFILES ────────────────────────────────────────────
+    match /users/{uid} {
+      // Any authenticated active user can read their own profile
+      allow read: if isOwner(uid) && isActiveUser();
+
+      // Admin can read all user profiles
+      allow read: if isAdmin();
+
+      // Users can update their own profile (but NOT their role or active status)
+      allow update: if isOwner(uid)
+        && isActiveUser()
+        && !('role'   in request.resource.data.diff(resource.data).affectedKeys())
+        && !('active' in request.resource.data.diff(resource.data).affectedKeys());
+
+      // Only admins can create new user docs, change roles, or deactivate accounts
+      allow create, update, delete: if isAdmin();
+    }
+
+    // ── INCIDENTS ────────────────────────────────────────────────
+    match /incidents/{incidentId} {
+      // All active users can read incidents
+      allow read: if isActiveUser();
+
+      // Power users and admins can create incidents
+      allow create: if isPowerUser();
+
+      // Power users can update, admins can update + delete
+      allow update: if isPowerUser();
+      allow delete: if isAdmin();
+    }
+
+    // ── VEHICLES / GPS TRACKERS ──────────────────────────────────
+    match /vehicles/{vehicleId} {
+      // All active users can view vehicle positions
+      allow read: if isActiveUser();
+
+      // Power users can add/edit vehicles
+      allow create, update: if isPowerUser();
+
+      // Only admins can delete vehicles
+      allow delete: if isAdmin();
+
+      // Position history subcollection
+      match /positionHistory/{posId} {
+        allow read:  if isActiveUser();
+        allow write: if isPowerUser();
+      }
+    }
+
+    // ── AUDIT LOG ────────────────────────────────────────────────
+    match /audit/{logId} {
+      // Only admins can read audit logs
+      allow read: if isAdmin();
+
+      // Any active signed-in user can write audit entries (system events)
+      allow create: if isActiveUser();
+
+      // No one can edit or delete audit entries
+      allow update, delete: if false;
+    }
+
+    // ── APP CONFIG ───────────────────────────────────────────────
+    match /config/{docId} {
+      allow read:  if isActiveUser();
+      allow write: if isAdmin();
+    }
+
+    // ── DEFAULT: deny everything else ────────────────────────────
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

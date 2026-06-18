@@ -1,0 +1,767 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Live Map — POM Security Intelligence</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <!-- Leaflet Heat plugin -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+
+  <style>
+    /* ── RESET & BASE ── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --red:        #D0021B;
+      --red-deep:   #9B0014;
+      --red-glow:   rgba(208,2,27,0.35);
+      --cream:      #FFF8F0;
+      --glass-bg:   rgba(22, 28, 36, 0.82);
+      --glass-border: rgba(255,255,255,0.10);
+      --white:      #FFFFFF;
+      --charcoal:   #1C1C1E;
+      --slate:      #8A9BAE;
+      --panel-w:    320px;
+    }
+    html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0d1117; overflow: hidden; }
+
+    /* ── FULL-SCREEN MAP ── */
+    #map { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+
+    /* ── TOP BAR ── */
+    .topbar {
+      position: fixed; top: 0; left: 0; right: 0; z-index: 800;
+      height: 52px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--glass-border);
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 0 16px; gap: 12px;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 12px; }
+    .back-btn {
+      display: flex; align-items: center; gap: 6px;
+      padding: 6px 12px;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid var(--glass-border);
+      border-radius: 8px;
+      color: rgba(255,255,255,0.75); font-size: 12px;
+      cursor: pointer; text-decoration: none;
+      transition: background .15s;
+    }
+    .back-btn:hover { background: rgba(255,255,255,0.13); }
+    .page-title { font-size: 14px; font-weight: 600; color: #fff; }
+    .page-sub   { font-size: 11px; color: var(--slate); margin-left: 8px; }
+
+    /* Live pulse indicator */
+    .live-badge {
+      display: flex; align-items: center; gap: 6px;
+      background: rgba(208,2,27,0.15);
+      border: 1px solid rgba(208,2,27,0.3);
+      border-radius: 20px; padding: 4px 10px;
+    }
+    .pulse-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: var(--red);
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: .5; transform: scale(.7); }
+    }
+    .live-badge span { font-size: 11px; font-weight: 600; color: var(--red); letter-spacing: .5px; }
+
+    .topbar-right { display: flex; align-items: center; gap: 10px; }
+    #clockDisplay { font-size: 13px; font-weight: 500; color: rgba(255,255,255,0.6); font-variant-numeric: tabular-nums; }
+
+    /* ── WEATHER PANEL (top-right floating card) ── */
+    .weather-panel {
+      position: fixed; top: 64px; right: 16px; z-index: 700;
+      width: 230px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border);
+      border-radius: 14px;
+      padding: 16px;
+      transition: opacity .25s, transform .25s;
+    }
+    .weather-panel.hidden { opacity: 0; pointer-events: none; transform: translateY(-8px); }
+
+    .weather-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+    .weather-location { font-size: 12px; font-weight: 600; color: #fff; }
+    .weather-updated  { font-size: 10px; color: var(--slate); }
+
+    .weather-main { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .weather-icon { font-size: 36px; line-height: 1; }
+    .weather-temp { font-size: 34px; font-weight: 300; color: #fff; line-height: 1; }
+    .weather-temp sup { font-size: 16px; font-weight: 400; vertical-align: super; }
+    .weather-desc { font-size: 12px; color: var(--slate); margin-top: 2px; }
+
+    .weather-grid {
+      display: grid; grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .w-stat { background: rgba(255,255,255,0.06); border-radius: 8px; padding: 8px 10px; }
+    .w-stat-label { font-size: 10px; color: var(--slate); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 2px; }
+    .w-stat-val   { font-size: 14px; font-weight: 600; color: #fff; }
+
+    .weather-bar {
+      margin-top: 12px;
+      height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;
+    }
+    .weather-bar-fill { height: 100%; background: linear-gradient(90deg, #4FC3F7, var(--red)); border-radius: 2px; transition: width .5s; }
+
+    .weather-loading { text-align: center; padding: 20px; color: var(--slate); font-size: 12px; }
+    .weather-error   { text-align: center; padding: 12px; color: #FF6B6B; font-size: 11px; }
+
+    /* ── LAYERS / CONTROLS PANEL (left side) ── */
+    .layers-panel {
+      position: fixed; top: 64px; left: 16px; z-index: 700;
+      width: 200px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(20px);
+      border: 1px solid var(--glass-border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .panel-title { font-size: 11px; font-weight: 600; color: var(--slate); text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+
+    /* Toggle rows */
+    .toggle-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 8px 0;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .toggle-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .toggle-label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: rgba(255,255,255,0.8); }
+    .toggle-icon  { font-size: 14px; width: 20px; text-align: center; }
+
+    /* Toggle switch */
+    .toggle-switch { position: relative; width: 36px; height: 20px; flex-shrink: 0; }
+    .toggle-switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+    .toggle-track {
+      position: absolute; inset: 0;
+      background: rgba(255,255,255,0.15); border-radius: 20px;
+      cursor: pointer; transition: background .2s;
+    }
+    .toggle-track::after {
+      content: '';
+      position: absolute; top: 3px; left: 3px;
+      width: 14px; height: 14px; border-radius: 50%;
+      background: #fff; transition: transform .2s;
+    }
+    .toggle-switch input:checked + .toggle-track { background: var(--red); }
+    .toggle-switch input:checked + .toggle-track::after { transform: translateX(16px); }
+
+    /* Map style buttons */
+    .map-style-row { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+    .style-btn {
+      flex: 1; min-width: 60px;
+      padding: 6px 4px;
+      background: rgba(255,255,255,0.07);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 7px;
+      color: rgba(255,255,255,0.6); font-size: 10px; text-align: center;
+      cursor: pointer; transition: all .15s;
+    }
+    .style-btn.active { background: var(--red); border-color: var(--red); color: #fff; }
+    .style-btn:hover:not(.active) { background: rgba(255,255,255,0.13); }
+
+    /* ── SUBURB LEGEND (bottom left) ── */
+    .legend-panel {
+      position: fixed; bottom: 24px; left: 16px; z-index: 700;
+      background: var(--glass-bg);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      min-width: 160px;
+    }
+    .legend-title { font-size: 10px; font-weight: 600; color: var(--slate); text-transform: uppercase; letter-spacing: .8px; margin-bottom: 8px; }
+    .legend-item  { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; font-size: 11px; color: rgba(255,255,255,0.7); }
+    .legend-dot   { width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0; }
+
+    /* ── INCIDENT COUNT BADGE (bottom right) ── */
+    .stats-panel {
+      position: fixed; bottom: 24px; right: 16px; z-index: 700;
+      background: var(--glass-bg);
+      backdrop-filter: blur(16px);
+      border: 1px solid var(--glass-border);
+      border-radius: 12px;
+      padding: 12px 16px;
+      display: flex; flex-direction: column; gap: 6px;
+      min-width: 140px;
+    }
+    .stat-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .stat-key { font-size: 11px; color: var(--slate); }
+    .stat-num { font-size: 14px; font-weight: 700; color: #fff; }
+    .stat-num.danger { color: var(--red); }
+
+    /* ── SUBURB TOOLTIP (on hover) ── */
+    .suburb-popup {
+      background: #161C24 !important;
+      border: 1px solid var(--glass-border) !important;
+      border-radius: 10px !important;
+      padding: 0 !important;
+      box-shadow: 0 8px 32px rgba(0,0,0,0.5) !important;
+    }
+    .suburb-popup .leaflet-popup-content-wrapper { background: transparent !important; box-shadow: none !important; padding: 0 !important; border-radius: 10px !important; }
+    .suburb-popup .leaflet-popup-content { margin: 0 !important; }
+    .suburb-popup .leaflet-popup-tip-container { display: none; }
+    .popup-inner { padding: 12px 14px; }
+    .popup-name  { font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 6px; }
+    .popup-row   { display: flex; justify-content: space-between; font-size: 11px; color: var(--slate); margin-bottom: 3px; }
+    .popup-row b { color: rgba(255,255,255,0.85); }
+    .popup-bar   { height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; margin-top: 8px; overflow: hidden; }
+    .popup-bar-fill { height: 100%; border-radius: 2px; }
+
+    /* Leaflet overrides */
+    .leaflet-control-zoom { display: none; }
+    .leaflet-control-attribution { background: rgba(0,0,0,0.4) !important; color: rgba(255,255,255,0.3) !important; font-size: 10px !important; }
+    .leaflet-control-attribution a { color: rgba(255,255,255,0.4) !important; }
+
+    /* ── MOBILE ── */
+    @media (max-width: 640px) {
+      .layers-panel { width: 160px; }
+      .weather-panel { width: 200px; right: 8px; }
+      .page-sub { display: none; }
+      .stats-panel { display: none; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ══ FULL-SCREEN MAP ══ -->
+<div id="map"></div>
+
+<!-- ══ TOP BAR ══ -->
+<header class="topbar">
+  <div class="topbar-left">
+    <a class="back-btn" href="../index.html">← Dashboard</a>
+    <span class="page-title">Live Map</span>
+    <span class="page-sub">NCD · Port Moresby</span>
+  </div>
+  <div class="live-badge">
+    <div class="pulse-dot"></div>
+    <span>LIVE</span>
+  </div>
+  <div class="topbar-right">
+    <span id="clockDisplay"></span>
+  </div>
+</header>
+
+<!-- ══ LAYERS CONTROL PANEL ══ -->
+<div class="layers-panel">
+  <div class="panel-title">Map Layers</div>
+
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">🔴</span> Crime heatmap</span>
+    <label class="toggle-switch"><input type="checkbox" id="togHeat" checked onchange="toggleLayer('heat', this.checked)"><span class="toggle-track"></span></label>
+  </div>
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">📍</span> Incident pins</span>
+    <label class="toggle-switch"><input type="checkbox" id="togPins" checked onchange="toggleLayer('pins', this.checked)"><span class="toggle-track"></span></label>
+  </div>
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">🚗</span> GPS vehicles</span>
+    <label class="toggle-switch"><input type="checkbox" id="togVehicles" checked onchange="toggleLayer('vehicles', this.checked)"><span class="toggle-track"></span></label>
+  </div>
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">🏘</span> Suburb zones</span>
+    <label class="toggle-switch"><input type="checkbox" id="togZones" onchange="toggleLayer('zones', this.checked)"><span class="toggle-track"></span></label>
+  </div>
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">🌧</span> Weather</span>
+    <label class="toggle-switch"><input type="checkbox" id="togWeather" checked onchange="toggleWeatherPanel(this.checked)"><span class="toggle-track"></span></label>
+  </div>
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">☁️</span> Cloud layer</span>
+    <label class="toggle-switch"><input type="checkbox" id="togClouds" onchange="toggleLayer('clouds', this.checked)"><span class="toggle-track"></span></label>
+  </div>
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">🌡</span> Temp overlay</span>
+    <label class="toggle-switch"><input type="checkbox" id="togTemp" onchange="toggleLayer('temp', this.checked)"><span class="toggle-track"></span></label>
+  </div>
+  <div class="toggle-row">
+    <span class="toggle-label"><span class="toggle-icon">💨</span> Wind layer</span>
+    <label class="toggle-switch"><input type="checkbox" id="togWind" onchange="toggleLayer('wind', this.checked)"><span class="toggle-track"></span></label>
+  </div>
+
+  <div style="margin-top:12px">
+    <div class="panel-title" style="margin-bottom:8px">Map Style</div>
+    <div class="map-style-row">
+      <div class="style-btn active" id="btn-satellite" onclick="setMapStyle('satellite')">🛰 Satellite</div>
+      <div class="style-btn" id="btn-street" onclick="setMapStyle('street')">🗺 Street</div>
+      <div class="style-btn" id="btn-dark" onclick="setMapStyle('dark')">🌑 Dark</div>
+      <div class="style-btn" id="btn-terrain" onclick="setMapStyle('terrain')">⛰ Terrain</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══ WEATHER PANEL ══ -->
+<div class="weather-panel" id="weatherPanel">
+  <div class="weather-header">
+    <span class="weather-location">📍 Port Moresby, PNG</span>
+    <span class="weather-updated" id="weatherUpdated">Fetching…</span>
+  </div>
+  <div id="weatherBody"><div class="weather-loading">Loading weather…</div></div>
+</div>
+
+<!-- ══ LEGEND ══ -->
+<div class="legend-panel">
+  <div class="legend-title">Incident severity</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#D0021B"></span>Critical (10+)</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#E8731A"></span>High (6–9)</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#F5C518"></span>Medium (3–5)</div>
+  <div class="legend-item"><span class="legend-dot" style="background:#2E7D32"></span>Low (1–2)</div>
+  <div style="margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.07)">
+    <div class="legend-title" style="margin-bottom:6px">GPS vehicles</div>
+    <div class="legend-item"><span style="font-size:14px">🚗</span>Active tracker</div>
+    <div class="legend-item"><span style="font-size:14px">🚨</span>Reported stolen</div>
+  </div>
+</div>
+
+<!-- ══ LIVE STATS ══ -->
+<div class="stats-panel">
+  <div style="font-size:10px;font-weight:600;color:var(--slate);text-transform:uppercase;letter-spacing:.8px;margin-bottom:4px">Live stats</div>
+  <div class="stat-row"><span class="stat-key">Total incidents</span><span class="stat-num danger" id="st-total">31</span></div>
+  <div class="stat-row"><span class="stat-key">Last 7 days</span><span class="stat-num" id="st-week">12</span></div>
+  <div class="stat-row"><span class="stat-key">High severity</span><span class="stat-num danger" id="st-high">18</span></div>
+  <div class="stat-row"><span class="stat-key">GPS tracked</span><span class="stat-num" id="st-gps">4</span></div>
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════════════
+// CONFIG — replace with your real API keys
+// ══════════════════════════════════════════════════════════════
+const OPENWEATHER_KEY = '503568910d46cbbdda748c98ebe8ba55';
+// Get a free key at https://openweathermap.org/api
+// Free tier: 1,000 calls/day — more than enough
+
+// If you don't have a key yet, weather will show demo data.
+// Replace YOUR_OPENWEATHERMAP_API_KEY above to activate live weather.
+
+const POM_LAT =  -9.4438;
+const POM_LNG = 147.1803;
+
+// ── TILE LAYER URLS ──────────────────────────────────────────
+const TILE_LAYERS = {
+  satellite: {
+    url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+    attribution: '© Esri, Maxar, Earthstar Geographics',
+  },
+  street: {
+    url: 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+    attribution: '© OpenStreetMap contributors',
+  },
+  dark: {
+    url: 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',
+    attribution: '© CARTO',
+  },
+  terrain: {
+    url: 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
+    attribution: '© OpenTopoMap contributors',
+  },
+};
+
+// ── OPENWEATHERMAP TILE OVERLAYS ────────────────────────────
+// These are semi-transparent overlays placed on top of the base map
+const OWM_OVERLAYS = {
+  clouds: `https://tile.openweathermap.org/map/clouds_new/{z}/{x}/{y}.png?appid=${OPENWEATHER_KEY}`,
+  temp:   `https://tile.openweathermap.org/map/temp_new/{z}/{x}/{y}.png?appid=${OPENWEATHER_KEY}`,
+  wind:   `https://tile.openweathermap.org/map/wind_new/{z}/{x}/{y}.png?appid=${OPENWEATHER_KEY}`,
+};
+
+// ── INCIDENT DATA (replace with Firebase live data in production) ──
+const INCIDENTS = [
+  {lat:-9.4438,lng:147.1803,suburb:'Boroko',type:'Armed Robbery',severity:'High',details:'Hold up at petrol station',date:'2026-06-14'},
+  {lat:-9.4438,lng:147.1803,suburb:'Boroko',type:'Vehicle Theft',severity:'High',details:'White Hilux stolen, plate CBB-112',date:'2026-06-14'},
+  {lat:-9.4438,lng:147.1803,suburb:'Boroko',type:'Shooting',severity:'High',details:'Drive-by shots fired',date:'2026-06-12'},
+  {lat:-9.4438,lng:147.1803,suburb:'Boroko',type:'Armed Robbery',severity:'Medium',details:'Bag snatch near market',date:'2026-06-11'},
+  {lat:-9.4530,lng:147.1570,suburb:'Gordons',type:'Vehicle Theft',severity:'High',details:'Blue Navara stolen near bus stop',date:'2026-06-13'},
+  {lat:-9.4530,lng:147.1570,suburb:'Gordons',type:'Vehicle Theft',severity:'High',details:'Company van stolen from depot',date:'2026-06-12'},
+  {lat:-9.4530,lng:147.1570,suburb:'Gordons',type:'Road Accident',severity:'Medium',details:'Bus and truck collision at roundabout',date:'2026-06-11'},
+  {lat:-9.4280,lng:147.1710,suburb:'Waigani',type:'Vehicle Theft',severity:'High',details:'Silver Pajero stolen, Vision City',date:'2026-06-12'},
+  {lat:-9.4280,lng:147.1710,suburb:'Waigani',type:'Break & Enter',severity:'Medium',details:'Office building entered overnight',date:'2026-06-10'},
+  {lat:-9.5170,lng:147.1390,suburb:'Gerehu',type:'Assault',severity:'High',details:'Youth gang fight, machetes',date:'2026-06-13'},
+  {lat:-9.5170,lng:147.1390,suburb:'Gerehu',type:'Armed Robbery',severity:'High',details:'Night watchman attacked',date:'2026-06-11'},
+  {lat:-9.5170,lng:147.1390,suburb:'Gerehu',type:'Shooting',severity:'High',details:'Gunfire near Stage 6',date:'2026-06-10'},
+  {lat:-9.5170,lng:147.1390,suburb:'Gerehu',type:'Sexual Violence',severity:'High',details:'Assault reported near Stage 3',date:'2026-06-09'},
+  {lat:-9.5280,lng:147.1680,suburb:'Sabama',type:'Shooting',severity:'High',details:'Tribal fight, one shot',date:'2026-06-12'},
+  {lat:-9.5280,lng:147.1680,suburb:'Sabama',type:'Armed Robbery',severity:'High',details:'Home invaded by armed group',date:'2026-06-10'},
+  {lat:-9.4560,lng:147.1640,suburb:'Hohola',type:'Break & Enter',severity:'Medium',details:'Gate cut with bolt cutters',date:'2026-06-09'},
+  {lat:-9.4600,lng:147.2010,suburb:'Badili',type:'Armed Robbery',severity:'High',details:'Liquor store robbed',date:'2026-06-09'},
+  {lat:-9.4860,lng:147.1540,suburb:'Six Mile',type:'Armed Robbery',severity:'High',details:'Roadblock, 3 vehicles robbed',date:'2026-06-10'},
+  {lat:-9.4860,lng:147.1540,suburb:'Six Mile',type:'Armed Robbery',severity:'High',details:'Bus passengers robbed',date:'2026-06-12'},
+  {lat:-9.4640,lng:147.1780,suburb:'Tokarara',type:'Break & Enter',severity:'Medium',details:'Store broken into',date:'2026-06-10'},
+  {lat:-9.4900,lng:147.1870,suburb:'Moresby South',type:'Armed Robbery',severity:'High',details:'Fisherman robbed at gunpoint',date:'2026-06-09'},
+  {lat:-9.4900,lng:147.1870,suburb:'Moresby South',type:'Assault',severity:'Medium',details:'Brawl at waterfront',date:'2026-06-08'},
+];
+
+// ── GPS VEHICLE DATA (replace with Firebase live data) ──────
+const GPS_VEHICLES = [
+  {id:'v1',plate:'CAB-001',make:'Toyota Landcruiser',lat:-9.4420,lng:147.1850,speed:0,status:'active',owner:'Nitro Tech'},
+  {id:'v2',plate:'CAA-879',make:'Mitsubishi Pajero',lat:-9.4612,lng:147.1723,speed:35,status:'stolen',owner:'Private'},
+  {id:'v3',plate:'CBB-440',make:'Toyota Hilux',lat:-9.4780,lng:147.1540,speed:22,status:'active',owner:'Nitro Tech'},
+  {id:'v4',plate:'PAA-115',make:'Nissan Patrol',lat:-9.4310,lng:147.1690,speed:0,status:'active',owner:'Client A'},
+];
+
+// ── SUBURB ZONE POLYGONS (approximate NCD suburb boundaries) ─
+const SUBURB_ZONES = [
+  {name:'Boroko',    color:'#D0021B', coords:[[-9.435,147.172],[-9.435,147.192],[-9.455,147.192],[-9.455,147.172]]},
+  {name:'Gordons',   color:'#E8731A', coords:[[-9.445,147.148],[-9.445,147.168],[-9.463,147.168],[-9.463,147.148]]},
+  {name:'Waigani',   color:'#E8731A', coords:[[-9.418,147.160],[-9.418,147.182],[-9.438,147.182],[-9.438,147.160]]},
+  {name:'Gerehu',    color:'#D0021B', coords:[[-9.507,147.128],[-9.507,147.152],[-9.530,147.152],[-9.530,147.128]]},
+  {name:'Sabama',    color:'#D0021B', coords:[[-9.518,147.158],[-9.518,147.178],[-9.540,147.178],[-9.540,147.158]]},
+  {name:'Hohola',    color:'#F5C518', coords:[[-9.448,147.155],[-9.448,147.175],[-9.468,147.175],[-9.468,147.155]]},
+  {name:'Badili',    color:'#F5C518', coords:[[-9.448,147.192],[-9.448,147.212],[-9.468,147.212],[-9.468,147.192]]},
+  {name:'Six Mile',  color:'#D0021B', coords:[[-9.477,147.143],[-9.477,147.163],[-9.497,147.163],[-9.497,147.143]]},
+  {name:'Tokarara',  color:'#F5C518', coords:[[-9.455,147.170],[-9.455,147.190],[-9.473,147.190],[-9.473,147.170]]},
+  {name:'Moresby South',color:'#E8731A',coords:[[-9.480,147.180],[-9.480,147.200],[-9.500,147.200],[-9.500,147.180]]},
+];
+
+// ══════════════════════════════════════════════════════════════
+// MAP INIT
+// ══════════════════════════════════════════════════════════════
+const map = L.map('map', {
+  center: [POM_LAT, POM_LNG],
+  zoom: 13,
+  zoomControl: false,
+  attributionControl: true,
+});
+
+// Base tile layer — starts on satellite
+let baseTile = L.tileLayer(TILE_LAYERS.satellite.url, {
+  attribution: TILE_LAYERS.satellite.attribution,
+  maxZoom: 19,
+}).addTo(map);
+
+// ── Layer groups ──────────────────────────────────────────────
+const heatLayer    = buildHeatLayer();
+const pinsLayer    = buildPinsLayer();
+const vehicleLayer = buildVehicleLayer();
+const zonesLayer   = buildZonesLayer();
+const owmLayers    = {}; // cloud/temp/wind added on toggle
+
+heatLayer.addTo(map);
+pinsLayer.addTo(map);
+vehicleLayer.addTo(map);
+
+function buildHeatLayer() {
+  const points = INCIDENTS.map(i => {
+    const intensity = i.severity === 'High' ? 1.0 : i.severity === 'Medium' ? 0.6 : 0.3;
+    return [i.lat, i.lng, intensity];
+  });
+  return L.heatLayer(points, {
+    radius: 35,
+    blur: 22,
+    maxZoom: 17,
+    gradient: { 0.2: '#2E7D32', 0.45: '#F5C518', 0.7: '#E8731A', 1.0: '#D0021B' },
+  });
+}
+
+function buildPinsLayer() {
+  const group = L.layerGroup();
+  const icons = {
+    'Armed Robbery': '🔫', 'Vehicle Theft': '🚗', 'Assault': '👊',
+    'Shooting': '💥', 'Break & Enter': '🚪', 'Road Accident': '🚑',
+    'Sexual Violence': '⚠️', 'Kidnapping': '🔒', 'Fire': '🔥',
+    'Protest / Riot': '📢', 'Suspicious Activity': '👁',
+  };
+  const sevColor = { High: '#D0021B', Medium: '#E8731A', Low: '#2E7D32' };
+
+  INCIDENTS.forEach(inc => {
+    const emoji = icons[inc.type] || '⚠️';
+    const color = sevColor[inc.severity] || '#888';
+    const icon = L.divIcon({
+      html: `<div style="
+        width:28px;height:28px;border-radius:50%;
+        background:${color};
+        border:2px solid rgba(255,255,255,0.8);
+        display:flex;align-items:center;justify-content:center;
+        font-size:13px;
+        box-shadow:0 2px 8px rgba(0,0,0,0.5);
+        cursor:pointer;">${emoji}</div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14],
+      className: '',
+    });
+    const marker = L.marker([inc.lat, inc.lng], { icon });
+    marker.bindPopup(`
+      <div class="popup-inner">
+        <div class="popup-name">${inc.suburb}</div>
+        <div class="popup-row"><span>${inc.type}</span><b style="color:${color}">${inc.severity}</b></div>
+        <div class="popup-row"><span>${inc.date}</span></div>
+        <div style="font-size:11px;color:rgba(255,255,255,0.65);margin-top:6px;line-height:1.4">${inc.details}</div>
+      </div>`, {
+      className: 'suburb-popup',
+      maxWidth: 220,
+    });
+    group.addLayer(marker);
+  });
+  return group;
+}
+
+function buildVehicleLayer() {
+  const group = L.layerGroup();
+  GPS_VEHICLES.forEach(v => {
+    const isStolen = v.status === 'stolen';
+    const icon = L.divIcon({
+      html: `<div style="
+        background:${isStolen ? '#D0021B' : '#1877F2'};
+        border:2px solid #fff;
+        border-radius:6px;
+        padding:3px 6px;
+        font-size:10px;font-weight:700;color:#fff;
+        white-space:nowrap;
+        box-shadow:0 2px 8px rgba(0,0,0,0.5);
+        cursor:pointer;">
+        ${isStolen ? '🚨' : '🚗'} ${v.plate}
+      </div>`,
+      className: '',
+      iconAnchor: [0, 0],
+    });
+    const marker = L.marker([v.lat, v.lng], { icon });
+    marker.bindPopup(`
+      <div class="popup-inner">
+        <div class="popup-name">${isStolen ? '🚨 STOLEN VEHICLE' : '🚗 GPS Tracker'}</div>
+        <div class="popup-row"><span>Plate</span><b>${v.plate}</b></div>
+        <div class="popup-row"><span>Vehicle</span><b>${v.make}</b></div>
+        <div class="popup-row"><span>Speed</span><b>${v.speed} km/h</b></div>
+        <div class="popup-row"><span>Status</span><b style="color:${isStolen?'#D0021B':'#2E7D32'}">${v.status.toUpperCase()}</b></div>
+        <div class="popup-row"><span>Owner</span><b>${v.owner}</b></div>
+      </div>`, {
+      className: 'suburb-popup',
+      maxWidth: 200,
+    });
+    group.addLayer(marker);
+  });
+  return group;
+}
+
+function buildZonesLayer() {
+  const group = L.layerGroup();
+  SUBURB_ZONES.forEach(z => {
+    const poly = L.polygon(z.coords, {
+      color: z.color, fillColor: z.color,
+      weight: 1.5, fillOpacity: 0.12, opacity: 0.6,
+    });
+    const countInSuburb = INCIDENTS.filter(i => i.suburb === z.name).length;
+    poly.bindPopup(`
+      <div class="popup-inner">
+        <div class="popup-name">${z.name}</div>
+        <div class="popup-row"><span>Incidents</span><b>${countInSuburb}</b></div>
+        <div class="popup-bar"><div class="popup-bar-fill" style="width:${Math.min(countInSuburb*10,100)}%;background:${z.color}"></div></div>
+      </div>`, {
+      className: 'suburb-popup',
+    });
+    group.addLayer(poly);
+  });
+  return group;
+}
+
+// ── Layer toggle ─────────────────────────────────────────────
+function toggleLayer(name, on) {
+  const layerMap = {
+    heat:     heatLayer,
+    pins:     pinsLayer,
+    vehicles: vehicleLayer,
+    zones:    zonesLayer,
+  };
+
+  if (layerMap[name]) {
+    if (on) map.addLayer(layerMap[name]);
+    else    map.removeLayer(layerMap[name]);
+    return;
+  }
+
+  // Weather tile overlays (need OWM key)
+  if (['clouds','temp','wind'].includes(name)) {
+    if (on) {
+      if (!owmLayers[name]) {
+        owmLayers[name] = L.tileLayer(OWM_OVERLAYS[name], {
+          opacity: 0.55, maxZoom: 19,
+          attribution: '© OpenWeatherMap',
+        });
+      }
+      map.addLayer(owmLayers[name]);
+    } else {
+      if (owmLayers[name]) map.removeLayer(owmLayers[name]);
+    }
+  }
+}
+
+// ── Map style switcher ───────────────────────────────────────
+function setMapStyle(style) {
+  map.removeLayer(baseTile);
+  const t = TILE_LAYERS[style];
+  baseTile = L.tileLayer(t.url, {
+    attribution: t.attribution, maxZoom: 19,
+  }).addTo(map);
+
+  // Ensure other layers stay on top
+  [heatLayer, pinsLayer, vehicleLayer, zonesLayer].forEach(l => {
+    if (map.hasLayer(l)) { map.removeLayer(l); map.addLayer(l); }
+  });
+  Object.values(owmLayers).forEach(l => {
+    if (map.hasLayer(l)) { map.removeLayer(l); map.addLayer(l); }
+  });
+
+  document.querySelectorAll('.style-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('btn-' + style).classList.add('active');
+}
+
+// ── Weather panel toggle ─────────────────────────────────────
+function toggleWeatherPanel(on) {
+  document.getElementById('weatherPanel').classList.toggle('hidden', !on);
+}
+
+// ══════════════════════════════════════════════════════════════
+// WEATHER — OpenWeatherMap Current Conditions
+// ══════════════════════════════════════════════════════════════
+const WEATHER_ICONS = {
+  '01d':'☀️','01n':'🌙','02d':'⛅','02n':'⛅','03d':'☁️','03n':'☁️',
+  '04d':'☁️','04n':'☁️','09d':'🌧','09n':'🌧','10d':'🌦','10n':'🌧',
+  '11d':'⛈','11n':'⛈','13d':'❄️','13n':'❄️','50d':'🌫','50n':'🌫',
+};
+
+async function fetchWeather() {
+  const bodyEl    = document.getElementById('weatherBody');
+  const updatedEl = document.getElementById('weatherUpdated');
+
+  // Demo data shown when no API key configured
+  if (OPENWEATHER_KEY === 'YOUR_OPENWEATHERMAP_API_KEY') {
+    renderWeather({
+      icon: '⛅', temp: 29, feels: 33, desc: 'Partly cloudy',
+      humidity: 78, wind: 14, pressure: 1010, visibility: 9,
+      uvIndex: 8, rain: '0 mm', sunrise: '06:18', sunset: '18:24',
+    });
+    updatedEl.textContent = 'Demo data';
+    return;
+  }
+
+  try {
+    const url = `https://api.openweathermap.org/data/2.5/weather?lat=${POM_LAT}&lon=${POM_LNG}&appid=${OPENWEATHER_KEY}&units=metric`;
+    const res  = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d    = await res.json();
+
+    const sunrise = new Date(d.sys.sunrise * 1000).toLocaleTimeString('en-PG', { hour:'2-digit', minute:'2-digit' });
+    const sunset  = new Date(d.sys.sunset  * 1000).toLocaleTimeString('en-PG', { hour:'2-digit', minute:'2-digit' });
+
+    renderWeather({
+      icon:       WEATHER_ICONS[d.weather[0].icon] || '🌡',
+      temp:       Math.round(d.main.temp),
+      feels:      Math.round(d.main.feels_like),
+      desc:       d.weather[0].description.replace(/\b\w/g, c => c.toUpperCase()),
+      humidity:   d.main.humidity,
+      wind:       Math.round(d.wind.speed * 3.6),
+      pressure:   d.main.pressure,
+      visibility: Math.round((d.visibility || 0) / 1000),
+      rain:       d.rain ? (d.rain['1h'] || 0) + ' mm' : '0 mm',
+      sunrise, sunset,
+    });
+
+    updatedEl.textContent = 'Updated ' + new Date().toLocaleTimeString('en-PG', { hour:'2-digit', minute:'2-digit' });
+
+  } catch (err) {
+    bodyEl.innerHTML = `<div class="weather-error">⚠ Weather unavailable<br><small>${err.message}</small></div>`;
+  }
+}
+
+function renderWeather(w) {
+  const humidityPct = w.humidity;
+  document.getElementById('weatherBody').innerHTML = `
+    <div class="weather-main">
+      <div class="weather-icon">${w.icon}</div>
+      <div>
+        <div class="weather-temp">${w.temp}<sup>°C</sup></div>
+        <div class="weather-desc">${w.desc}</div>
+      </div>
+    </div>
+    <div class="weather-grid">
+      <div class="w-stat">
+        <div class="w-stat-label">Feels like</div>
+        <div class="w-stat-val">${w.feels}°C</div>
+      </div>
+      <div class="w-stat">
+        <div class="w-stat-label">Humidity</div>
+        <div class="w-stat-val">${w.humidity}%</div>
+      </div>
+      <div class="w-stat">
+        <div class="w-stat-label">Wind</div>
+        <div class="w-stat-val">${w.wind} km/h</div>
+      </div>
+      <div class="w-stat">
+        <div class="w-stat-label">Pressure</div>
+        <div class="w-stat-val">${w.pressure} hPa</div>
+      </div>
+      <div class="w-stat">
+        <div class="w-stat-label">Visibility</div>
+        <div class="w-stat-val">${w.visibility} km</div>
+      </div>
+      <div class="w-stat">
+        <div class="w-stat-label">Rainfall</div>
+        <div class="w-stat-val">${w.rain}</div>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:space-between;margin-top:10px;font-size:10px;color:var(--slate)">
+      <span>🌅 Sunrise ${w.sunrise}</span>
+      <span>🌇 Sunset ${w.sunset}</span>
+    </div>
+    <div class="weather-bar" style="margin-top:8px" title="Humidity ${w.humidity}%">
+      <div class="weather-bar-fill" style="width:${humidityPct}%"></div>
+    </div>
+  `;
+}
+
+// ── Auto-refresh weather every 10 minutes ───────────────────
+fetchWeather();
+setInterval(fetchWeather, 10 * 60 * 1000);
+
+// ── Simulate live GPS vehicle updates (demo) ─────────────────
+// In production this is replaced by Firebase onSnapshot listener
+function simulateGPSUpdates() {
+  GPS_VEHICLES.forEach(v => {
+    if (v.status === 'active' && v.speed > 0) {
+      v.lat += (Math.random() - 0.5) * 0.001;
+      v.lng += (Math.random() - 0.5) * 0.001;
+    }
+  });
+  // Rebuild vehicle layer
+  map.removeLayer(vehicleLayer);
+  vehicleLayer.clearLayers();
+  const rebuilt = buildVehicleLayer();
+  rebuilt.eachLayer(l => vehicleLayer.addLayer(l));
+  if (document.getElementById('togVehicles').checked) map.addLayer(vehicleLayer);
+}
+setInterval(simulateGPSUpdates, 5000);
+
+// ── Clock ────────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clockDisplay').textContent =
+    now.toLocaleString('en-PG', {
+      weekday: 'short', day: 'numeric', month: 'short',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }) + ' POM';
+}
+updateClock();
+setInterval(updateClock, 1000);
+
+// ── Keyboard shortcuts ───────────────────────────────────────
+document.addEventListener('keydown', e => {
+  if (e.key === '1') setMapStyle('satellite');
+  if (e.key === '2') setMapStyle('street');
+  if (e.key === '3') setMapStyle('dark');
+  if (e.key === '4') setMapStyle('terrain');
+  if (e.key === 'h') { const t = document.getElementById('togHeat'); t.checked=!t.checked; toggleLayer('heat',t.checked); }
+  if (e.key === 'p') { const t = document.getElementById('togPins'); t.checked=!t.checked; toggleLayer('pins',t.checked); }
+  if (e.key === 'w') { const t = document.getElementById('togWeather'); t.checked=!t.checked; toggleWeatherPanel(t.checked); }
+});
+</script>
+</body>
+</html>

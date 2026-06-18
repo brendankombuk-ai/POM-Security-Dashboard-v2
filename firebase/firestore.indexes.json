@@ -1,0 +1,15 @@
+{
+  "indexes": [
+    { "collectionGroup": "incidents", "queryScope": "COLLECTION",
+      "fields": [{"fieldPath":"date","order":"DESCENDING"},{"fieldPath":"type","order":"ASCENDING"}] },
+    { "collectionGroup": "incidents", "queryScope": "COLLECTION",
+      "fields": [{"fieldPath":"date","order":"DESCENDING"},{"fieldPath":"suburb","order":"ASCENDING"}] },
+    { "collectionGroup": "incidents", "queryScope": "COLLECTION",
+      "fields": [{"fieldPath":"date","order":"DESCENDING"},{"fieldPath":"severity","order":"ASCENDING"}] },
+    { "collectionGroup": "vehicles",  "queryScope": "COLLECTION",
+      "fields": [{"fieldPath":"status","order":"ASCENDING"},{"fieldPath":"lastSeen","order":"DESCENDING"}] },
+    { "collectionGroup": "positionHistory", "queryScope": "COLLECTION",
+      "fields": [{"fieldPath":"timestamp","order":"DESCENDING"}] }
+  ],
+  "fieldOverrides": []
+}
